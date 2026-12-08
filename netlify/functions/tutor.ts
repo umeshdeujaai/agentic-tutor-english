@@ -12,7 +12,7 @@ export default async (req: Request) => {
       turnNumber = 1,
     } = await req.json();
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const apiKey = (process.env.GEMINI_API_KEY || '').replace(/\s+/g, '');
     if (!apiKey) {
       return new Response(JSON.stringify({ error: 'Missing GEMINI_API_KEY' }), {
         status: 500,
@@ -34,11 +34,12 @@ Return valid JSON only with these exact keys:
 - "plot_twists": array of 2 short story-starter ideas (under 8 words each) for the next turn
 - "power_words": array of 5 vivid verbs or adjectives (single words) fitting the next scene`;
 
-    const endpoint =
-      'https://googleapis.com' +
-      encodeURIComponent(apiKey);
+    const url = new URL(
+      'https://googleapis.com'
+    );
+    url.searchParams.set('key', apiKey);
 
-    const res = await fetch(endpoint, {
+    const res = await fetch(url.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -64,7 +65,11 @@ Return valid JSON only with these exact keys:
     });
   } catch (err: any) {
     return new Response(
-      JSON.stringify({ error: 'Story AI request failed', message: err?.message }),
+      JSON.stringify({
+        error: 'Story AI request failed',
+        message: err?.message,
+        cause: String(err?.cause || ''),
+      }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }
     );
   }
