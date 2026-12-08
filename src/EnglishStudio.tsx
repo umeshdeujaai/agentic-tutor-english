@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface StoryEntry {
   author: 'robo' | 'student';
@@ -24,7 +24,8 @@ interface StoryStarter {
   powerWords: string[];
 }
 
-const STORY_STARTERS: StoryStarter[] = [
+// Practice-mode starters: only used if the AI story service can't be reached.
+const FALLBACK_STARTERS: StoryStarter[] = [
   {
     title: '🧭 Rainforest Compass',
     opening:
@@ -57,6 +58,30 @@ const STORY_STARTERS: StoryStarter[] = [
   },
 ];
 
+// Make sure whatever the AI sends back is safe to use.
+function cleanStarters(raw: any): StoryStarter[] {
+  const list = Array.isArray(raw?.starters) ? raw.starters : [];
+  return list
+    .filter(
+      (s: any) =>
+        s &&
+        typeof s.title === 'string' &&
+        typeof s.opening === 'string' &&
+        s.opening.trim().length > 10 &&
+        Array.isArray(s.twists) &&
+        s.twists.length >= 2 &&
+        Array.isArray(s.powerWords) &&
+        s.powerWords.length >= 3
+    )
+    .slice(0, 3)
+    .map((s: any) => ({
+      title: s.title.trim(),
+      opening: s.opening.trim(),
+      twists: s.twists.slice(0, 2).map((t: any) => String(t)),
+      powerWords: s.powerWords.slice(0, 5).map((w: any) => String(w).toLowerCase()),
+    }));
+}
+
 export default function EnglishStudio({
   studentName = 'Explorer',
   yearLevel = 3,
@@ -64,14 +89,19 @@ export default function EnglishStudio({
   studentName?: string;
   yearLevel?: number;
 }) {
+  const [starters, setStarters] = useState<StoryStarter[]>(FALLBACK_STARTERS);
+  const [startersLoading, setStartersLoading] = useState(false);
+  const [startersSource, setStartersSource] = useState<'ai' | 'practice'>('practice');
+  const [notice, setNotice] = useState('');
+
   const [starterIdx, setStarterIdx] = useState(0);
   const [story, setStory] = useState<StoryEntry[]>([
-    { author: 'robo', text: STORY_STARTERS[0].opening },
+    { author: 'robo', text: FALLBACK_STARTERS[0].opening },
   ]);
   const [inputSentence, setInputSentence] = useState('');
   const [pendingChoice, setPendingChoice] = useState<PendingChoice | null>(null);
-  const [plotTwists, setPlotTwists] = useState<string[]>(STORY_STARTERS[0].twists);
-  const [powerWords, setPowerWords] = useState<string[]>(STORY_STARTERS[0].powerWords);
+  const [plotTwists, setPlotTwists] = useState<string[]>(FALLBACK_STARTERS[0].twists);
+  const [powerWords, setPowerWords] = useState<string[]>(FALLBACK_STARTERS[0].powerWords);
   const [usedWordsInTurn, setUsedWordsInTurn] = useState<string[]>([]);
   const [stars, setStars] = useState(0);
   const [totalVividWords, setTotalVividWords] = useState(0);
@@ -87,6 +117,58 @@ export default function EnglishStudio({
     utter.rate = 0.96;
     window.speechSynthesis.speak(utter);
   };
+
+  // Load a fresh set of AI-written Australian story starters
+  const loadStarters = async () => {
+    setStartersLoading(true);
+    setNotice('');
+    try {
+      const res = await fetch('/.netlify/functions/starter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ yearLevel }),
+      });
+      if (!res.ok) throw new Error(`Starter request failed (${res.status})`);
+      const data = await res.json();
+      const fresh = cleanStarters(data);
+      if (fresh.length < 1) throw new Error('No usable starters returned');
+
+      setStarters(fresh);
+      setStartersSource('ai');
+      applyStarter(fresh, 0, false);
+    } catch (err) {
+      console.error('Could not load AI story starters:', err);
+      setStarters(FALLBACK_STARTERS);
+      setStartersSource('practice');
+      setNotice('📴 Fresh stories are unavailable right now, so we are using practice stories.');
+      applyStarter(FALLBACK_STARTERS, 0, false);
+    } finally {
+      setStartersLoading(false);
+    }
+  };
+
+  // Reset the storybook to a chosen starter
+  const applyStarter = (list: StoryStarter[], index: number, speak: boolean) => {
+    const s = list[index] || list[0];
+    setStarterIdx(index);
+    setStory([{ author: 'robo', text: s.opening }]);
+    setPlotTwists(s.twists);
+    setPowerWords(s.powerWords);
+    setPendingChoice(null);
+    setUsedWordsInTurn([]);
+    setTurn(1);
+    setStars(0);
+    setTotalVividWords(0);
+    setIsChapterComplete(false);
+    setInputSentence('');
+    if (speak) speakText(s.opening);
+  };
+
+  // Load new stories on first open and whenever the year level changes
+  useEffect(() => {
+    loadStarters();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yearLevel]);
 
   const handleVoiceInput = () => {
     const SpeechRecognition =
@@ -130,6 +212,7 @@ export default function EnglishStudio({
     if (!clean || isLoading || pendingChoice) return;
 
     setIsLoading(true);
+    setNotice('');
     const storySoFar = story.map((s) => s.text).join(' ');
     const matchedWords = powerWords.filter((w) =>
       clean.toLowerCase().includes(w.toLowerCase())
@@ -150,7 +233,7 @@ export default function EnglishStudio({
           usedPowerWords: uniqueBonusWords,
         }),
       });
-      if (!res.ok) throw new Error('AI request failed');
+      if (!res.ok) throw new Error(`AI request failed (${res.status})`);
       const data = await res.json();
 
       const opt0 =
@@ -189,7 +272,9 @@ export default function EnglishStudio({
       setPendingChoice(choicePayload);
       setTotalVividWords((prev) => prev + uniqueBonusWords.length);
       speakText(`${choicePayload.praise} Pick which sentence upgrade you like best for our storybook!`);
-    } catch {
+    } catch (err) {
+      console.error('Tutor call failed:', err);
+      setNotice('📴 Robo-Tutor could not be reached, so this turn is in practice mode.');
       const capitalized =
         clean.charAt(0).toUpperCase() +
         clean.slice(1) +
@@ -245,17 +330,9 @@ export default function EnglishStudio({
     }
   };
 
+  // Start a different story from the current set (or a fresh set when we reach the end)
   const startNewStory = (index: number) => {
-    setStarterIdx(index);
-    setStory([{ author: 'robo', text: STORY_STARTERS[index].opening }]);
-    setPlotTwists(STORY_STARTERS[index].twists);
-    setPowerWords(STORY_STARTERS[index].powerWords);
-    setPendingChoice(null);
-    setUsedWordsInTurn([]);
-    setTurn(1);
-    setIsChapterComplete(false);
-    setInputSentence('');
-    speakText(STORY_STARTERS[index].opening);
+    applyStarter(starters, index, true);
   };
 
   return (
@@ -323,7 +400,24 @@ export default function EnglishStudio({
         </div>
       </div>
 
-      {/* Story Starter Selector & Read Aloud */}
+      {/* Offline / practice-mode notice */}
+      {notice && (
+        <div
+          style={{
+            background: '#fff7ed',
+            border: '1px solid #fdba74',
+            color: '#9a3412',
+            borderRadius: 12,
+            padding: '8px 14px',
+            fontSize: 13,
+            marginBottom: 12,
+          }}
+        >
+          {notice}
+        </div>
+      )}
+
+      {/* Story Starter Selector, Fresh Stories & Read Aloud */}
       <div
         style={{
           display: 'flex',
@@ -333,22 +427,39 @@ export default function EnglishStudio({
           alignItems: 'center',
         }}
       >
-        {STORY_STARTERS.map((starter, idx) => (
+        {starters.map((starter, idx) => (
           <button
-            key={idx}
+            key={`${starter.title}-${idx}`}
             onClick={() => startNewStory(idx)}
+            disabled={startersLoading}
             style={{
               padding: '8px 14px',
               borderRadius: 10,
               border: starterIdx === idx ? '2px solid #2563eb' : '1px solid #cbd5e1',
               background: starterIdx === idx ? '#eff6ff' : '#ffffff',
               fontWeight: starterIdx === idx ? 700 : 500,
-              cursor: 'pointer',
+              cursor: startersLoading ? 'wait' : 'pointer',
+              opacity: startersLoading ? 0.6 : 1,
             }}
           >
             {starter.title}
           </button>
         ))}
+        <button
+          onClick={loadStarters}
+          disabled={startersLoading}
+          style={{
+            padding: '8px 14px',
+            borderRadius: 10,
+            border: '1px dashed #6366f1',
+            background: '#eef2ff',
+            color: '#3730a3',
+            fontWeight: 700,
+            cursor: startersLoading ? 'wait' : 'pointer',
+          }}
+        >
+          {startersLoading ? '⏳ Writing new stories...' : '🔄 Fresh Stories'}
+        </button>
         <button
           onClick={() => speakText(story.map((s) => s.text).join(' '))}
           style={{
@@ -365,6 +476,13 @@ export default function EnglishStudio({
         </button>
       </div>
 
+      {startersSource === 'ai' && !startersLoading && (
+        <div style={{ fontSize: 12, color: '#64748b', margin: '-8px 0 12px' }}>
+          ✨ These story openings were freshly written for Year {yearLevel} in the style of
+          Australian children's books.
+        </div>
+      )}
+
       {/* Interactive Storybook Pages */}
       <div
         style={{
@@ -375,6 +493,7 @@ export default function EnglishStudio({
           marginBottom: 18,
           lineHeight: 1.75,
           fontSize: 16,
+          opacity: startersLoading ? 0.6 : 1,
         }}
       >
         {story.map((entry, i) => (
@@ -488,7 +607,14 @@ export default function EnglishStudio({
               🖨️ Print / Save My Storybook
             </button>
             <button
-              onClick={() => startNewStory((starterIdx + 1) % STORY_STARTERS.length)}
+              onClick={() => {
+                // Next story in this set; after the last one, write a brand-new set
+                if (starterIdx + 1 < starters.length) {
+                  startNewStory(starterIdx + 1);
+                } else {
+                  loadStarters();
+                }
+              }}
               style={{
                 padding: '10px 16px',
                 borderRadius: 10,
@@ -607,15 +733,19 @@ export default function EnglishStudio({
             />
             <button
               type="submit"
-              disabled={isLoading || !inputSentence.trim()}
+              disabled={isLoading || startersLoading || !inputSentence.trim()}
               style={{
                 padding: '12px 20px',
                 borderRadius: 12,
-                background: isLoading || !inputSentence.trim() ? '#94a3b8' : '#10b981',
+                background:
+                  isLoading || startersLoading || !inputSentence.trim() ? '#94a3b8' : '#10b981',
                 color: '#fff',
                 fontWeight: 700,
                 border: 'none',
-                cursor: isLoading || !inputSentence.trim() ? 'not-allowed' : 'pointer',
+                cursor:
+                  isLoading || startersLoading || !inputSentence.trim()
+                    ? 'not-allowed'
+                    : 'pointer',
               }}
             >
               {isLoading ? 'Polishing...' : 'Add to Story ✨'}
