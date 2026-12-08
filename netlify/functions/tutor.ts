@@ -3,6 +3,12 @@ export default async (req: Request) => {
     return new Response('Method Not Allowed', { status: 405 });
   }
 
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
   try {
     const {
       yearLevel = 3,
@@ -10,67 +16,65 @@ export default async (req: Request) => {
       storySoFar = '',
       studentSentence = '',
       turnNumber = 1,
+      usedPowerWords = [],
     } = await req.json();
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').replace(/\s+/g, '');
-    if (!apiKey) {
-      return new Response(JSON.stringify({ error: 'Missing GEMINI_API_KEY' }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
+    // trim() strips accidental spaces/newlines/quotes pasted into the env var
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+    if (!apiKey) return json({ error: 'Missing GEMINI_API_KEY' }, 500);
 
-    const prompt = `You are Robo-Tutor, an encouraging Australian primary school creative writing coach for ${studentName} (Year ${yearLevel}).
-Story so far: "${storySoFar}"
-${studentName}'s new sentence: "${studentSentence}"
+    const prompt = `You are Robo-Tutor, an inspiring Australian primary school creative writing coach for ${studentName} (Year ${yearLevel}).
+Story so far:
+"${storySoFar}"
+
+${studentName}'s new sentence:
+"${studentSentence}"
+
+Power words used in this turn: ${JSON.stringify(usedPowerWords)}.
 Turn ${turnNumber} of 5.
 
-Return valid JSON only with these exact keys:
-- "praise": short 1-sentence praise for ${studentName}'s idea (under 18 words)
-- "option_a_clean": ${studentName}'s sentence with spelling and grammar fixed cleanly
-- "option_b_vivid": ${studentName}'s sentence upgraded with vivid, descriptive Year ${yearLevel} Australian storybook vocabulary
-- "writer_tip": friendly 1-sentence tip explaining the grammar fix or vivid word upgrade (under 24 words)
-- "next_story_beat": 1-2 engaging sentences continuing the story directly from ${studentName}'s sentence (under 30 words)
-- "plot_twists": array of 2 short story-starter ideas (under 8 words each) for the next turn
-- "power_words": array of 5 vivid verbs or adjectives (single words) fitting the next scene`;
+Respond in strict JSON with these exact fields:
+1. "praise": Warm 1-sentence praise celebrating ${studentName}'s creative idea (under 20 words).
+2. "upgrade_options": Array of exactly 2 strings. Option 0 is a gentle grammar-corrected version keeping ${studentName}'s words close to original; Option 1 is a vivid Australian literature upgrade using stronger verbs/adjectives while keeping ${studentName}'s exact meaning.
+3. "writer_tip": Friendly 1-sentence explanation of the grammar fix or vivid word upgrade (under 25 words).
+4. "next_story_beat": Continue the adventure in 1-2 engaging sentences (under 30 words) using relatable Australian imagery, ending with an exciting hook (or a celebratory ending if turnNumber is 5).
+5. "plot_twists": Array of exactly 2 short clickable direction ideas (each 5-8 words with a leading emoji).
+6. "next_power_words": Array of exactly 5 vivid, age-appropriate single lowercase verbs or adjectives that fit the next scene.`;
 
-    const url = new URL(
-      'https://googleapis.com'
-    );
-    url.searchParams.set('key', apiKey);
+    const model = 'gemini-2.5-flash';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
-    const res = await fetch(url.toString(), {
+    const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' },
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingBudget: 0 },
+        },
       }),
     });
 
-    const rawBody = await res.text();
+    const raw = await res.text();
     if (!res.ok) {
-      return new Response(
-        JSON.stringify({ error: 'Gemini API failed', status: res.status, details: rawBody.slice(0, 300) }),
-        { status: 502, headers: { 'Content-Type': 'application/json' } }
-      );
+      console.error('Gemini failed', res.status, url, raw.slice(0, 500));
+      return json({ error: 'Gemini API failed', status: res.status, url, details: raw.slice(0, 300) }, 502);
     }
 
-    const data = JSON.parse(rawBody);
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    const data = JSON.parse(raw);
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) {
+      console.error('Empty Gemini response', raw.slice(0, 500));
+      return json({ error: 'Empty AI response' }, 502);
+    }
 
-    return new Response(cleanedJson, {
-      headers: { 'Content-Type': 'application/json' },
-    });
-  } catch (err: any) {
-    return new Response(
-      JSON.stringify({
-        error: 'Story AI request failed',
-        message: err?.message,
-        cause: String(err?.cause || ''),
-      }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } }
-    );
+    return new Response(text, { headers: { 'Content-Type': 'application/json' } });
+  } catch (err) {
+    console.error('tutor function error', err);
+    return json({ error: 'Story AI request failed' }, 500);
   }
 };
