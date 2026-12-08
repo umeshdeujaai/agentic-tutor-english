@@ -110,12 +110,75 @@ export default function EnglishStudio({
   const [isLoading, setIsLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
 
+  // ---------- Voice settings ----------
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voiceName, setVoiceName] = useState('');
+  const [kidMode, setKidMode] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  // Load available voices and auto-pick the most natural Australian one
+  useEffect(() => {
+    if (!('speechSynthesis' in window)) return;
+
+    const loadVoices = () => {
+      const all = window.speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'));
+      setVoices(all);
+      setVoiceName((current) => {
+        if (current && all.some((v) => v.name === current)) return current;
+        const pick =
+          all.find((v) => v.lang === 'en-AU' && /natural|online/i.test(v.name)) ||
+          all.find((v) => v.lang === 'en-AU') ||
+          all.find((v) => /natural|online/i.test(v.name)) ||
+          all[0];
+        return pick ? pick.name : '';
+      });
+    };
+
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+      window.speechSynthesis.cancel();
+    };
+  }, []);
+
+  const stopSpeaking = () => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+  };
+
+  // Speaks text sentence-by-sentence (sounds more natural and avoids browsers cutting off long text)
   const speakText = (text: string) => {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 0.96;
-    window.speechSynthesis.speak(utter);
+
+    const chosen = voices.find((v) => v.name === voiceName);
+    const sentences = text.match(/[^.!?]+[.!?]*/g)?.map((s) => s.trim()).filter(Boolean) || [text];
+
+    sentences.forEach((sentence, i) => {
+      const utter = new SpeechSynthesisUtterance(sentence);
+      if (chosen) {
+        utter.voice = chosen;
+        utter.lang = chosen.lang;
+      } else {
+        utter.lang = 'en-AU';
+      }
+      // Kid mode: higher pitch + slightly quicker, livelier pace.
+      // Questions and exclamations get extra pitch for an excited, expressive feel.
+      const excited = /!$/.test(sentence);
+      const question = /\?$/.test(sentence);
+      utter.pitch = kidMode ? Math.min(2, 1.45 + (excited ? 0.15 : 0) + (question ? 0.1 : 0)) : 1;
+      utter.rate = kidMode ? (excited ? 1.08 : 1.02) : 0.96;
+      utter.volume = 1;
+
+      if (i === 0) utter.onstart = () => setIsSpeaking(true);
+      if (i === sentences.length - 1) {
+        utter.onend = () => setIsSpeaking(false);
+        utter.onerror = () => setIsSpeaking(false);
+      }
+      window.speechSynthesis.speak(utter);
+    });
   };
 
   // Load a fresh set of AI-written Australian story starters
@@ -460,20 +523,66 @@ export default function EnglishStudio({
         >
           {startersLoading ? '⏳ Writing new stories...' : '🔄 Fresh Stories'}
         </button>
-        <button
-          onClick={() => speakText(story.map((s) => s.text).join(' '))}
+        <div
           style={{
-            padding: '8px 14px',
-            borderRadius: 10,
-            border: '1px solid #cbd5e1',
-            background: '#ffffff',
-            fontWeight: 600,
-            cursor: 'pointer',
+            display: 'flex',
+            gap: 8,
+            flexWrap: 'wrap',
+            alignItems: 'center',
             marginLeft: 'auto',
           }}
         >
-          🔊 Read Full Story
-        </button>
+          {voices.length > 0 && (
+            <select
+              value={voiceName}
+              onChange={(e) => setVoiceName(e.target.value)}
+              title="Choose a voice"
+              style={{
+                padding: '8px 10px',
+                borderRadius: 10,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                fontSize: 13,
+                maxWidth: 220,
+              }}
+            >
+              {voices.map((v) => (
+                <option key={v.name} value={v.name}>
+                  {v.name.replace(/^Microsoft\s+/, '').replace(/^Google\s+/, '')}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            onClick={() => setKidMode((k) => !k)}
+            title="Makes the voice higher and more playful"
+            style={{
+              padding: '8px 14px',
+              borderRadius: 10,
+              border: kidMode ? '2px solid #f59e0b' : '1px solid #cbd5e1',
+              background: kidMode ? '#fef3c7' : '#ffffff',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            {kidMode ? '🧒 Kid voice: on' : '🧒 Kid voice: off'}
+          </button>
+          <button
+            onClick={() =>
+              isSpeaking ? stopSpeaking() : speakText(story.map((s) => s.text).join(' '))
+            }
+            style={{
+              padding: '8px 14px',
+              borderRadius: 10,
+              border: '1px solid #cbd5e1',
+              background: isSpeaking ? '#fee2e2' : '#ffffff',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            {isSpeaking ? '⏹️ Stop' : '🔊 Read Full Story'}
+          </button>
+        </div>
       </div>
 
       {startersSource === 'ai' && !startersLoading && (
