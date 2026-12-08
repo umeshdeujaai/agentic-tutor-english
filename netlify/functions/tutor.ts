@@ -34,17 +34,15 @@ Return valid JSON only with these exact keys:
 - "plot_twists": array of 2 short story-starter ideas (under 8 words each) for the next turn
 - "power_words": array of 5 vivid verbs or adjectives (single words) fitting the next scene`;
 
-    const baseUrl = apiKey.startsWith('AQ.')
-      ? 'https://googleapis.com'
-      : 'https://googleapis.com';
-
-    const endpoint = baseUrl + '?key=' + encodeURIComponent(apiKey);
+    const endpoint =
+      'https://googleapis.com' +
+      encodeURIComponent(apiKey);
 
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json' },
       }),
     });
@@ -66,7 +64,7 @@ Return valid JSON only with these exact keys:
     });
   } catch (err: any) {
     return new Response(
-      JSON.stringify({ error: 'Story AI request failed', message: err?.message, cause: err?.cause?.message }),
+      JSON.stringify({ error: 'Story AI request failed', message: err?.message }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }
     );
   }
