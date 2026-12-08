@@ -41,7 +41,7 @@ Respond in strict JSON with these exact fields:
 5. "plot_twists": Array of exactly 2 short clickable direction ideas (each 5-8 words with a leading emoji).
 6. "next_power_words": Array of exactly 5 vivid, age-appropriate single lowercase verbs or adjectives that fit the next scene.`;
 
-    const model = 'gemini-2.5-flash';
+    const model = 'gemini-3.5-flash-lite';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
     const res = await fetch(url, {
@@ -54,7 +54,6 @@ Respond in strict JSON with these exact fields:
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 },
         },
       }),
     });
