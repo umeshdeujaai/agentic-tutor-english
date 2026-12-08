@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import EnglishStudio from './EnglishStudio';
-import './App.css';
 
 export default function App() {
   const [studentName, setStudentName] = useState('Explorer');
