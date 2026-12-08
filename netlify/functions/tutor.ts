@@ -12,7 +12,7 @@ export default async (req: Request) => {
       turnNumber = 1,
     } = await req.json();
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
       return new Response(JSON.stringify({ error: 'Missing GEMINI_API_KEY' }), {
         status: 500,
@@ -34,17 +34,18 @@ Return valid JSON only with these exact keys:
 - "plot_twists": array of 2 short story-starter ideas (under 8 words each) for the next turn
 - "power_words": array of 5 vivid verbs or adjectives (single words) fitting the next scene`;
 
-    const res = await fetch(
-      `https://googleapis.com{apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json' },
-        }),
-      }
-    );
+    const endpoint = apiKey.startsWith('AQ.')
+      ? `https://googleapis.com{encodeURIComponent(apiKey)}`
+      : `https://googleapis.com{encodeURIComponent(apiKey)}`;
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+    });
 
     const rawBody = await res.text();
     if (!res.ok) {
@@ -62,9 +63,9 @@ Return valid JSON only with these exact keys:
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err: any) {
-    return new Response(JSON.stringify({ error: 'Story AI request failed', message: err?.message }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return new Response(
+      JSON.stringify({ error: 'Story AI request failed', message: err?.message, cause: err?.cause?.message }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } }
+    );
   }
 };
