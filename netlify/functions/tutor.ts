@@ -34,9 +34,11 @@ Return valid JSON only with these exact keys:
 - "plot_twists": array of 2 short story-starter ideas (under 8 words each) for the next turn
 - "power_words": array of 5 vivid verbs or adjectives (single words) fitting the next scene`;
 
-    const endpoint = apiKey.startsWith('AQ.')
-      ? `https://googleapis.com{encodeURIComponent(apiKey)}`
-      : `https://googleapis.com{encodeURIComponent(apiKey)}`;
+    const baseUrl = apiKey.startsWith('AQ.')
+      ? 'https://googleapis.com'
+      : 'https://googleapis.com';
+
+    const endpoint = baseUrl + '?key=' + encodeURIComponent(apiKey);
 
     const res = await fetch(endpoint, {
       method: 'POST',
