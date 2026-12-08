@@ -153,7 +153,9 @@ export default function EnglishStudio({
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
 
-    const chosen = voices.find((v) => v.name === voiceName);
+    const kidVoice = voices.find((v) => /junior/i.test(v.name));
+const chosen =
+  kidMode && kidVoice ? kidVoice : voices.find((v) => v.name === voiceName);
     const sentences = text.match(/[^.!?]+[.!?]*/g)?.map((s) => s.trim()).filter(Boolean) || [text];
 
     sentences.forEach((sentence, i) => {
