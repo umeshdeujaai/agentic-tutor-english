@@ -35,10 +35,13 @@ Return valid JSON only with these exact keys:
 - "power_words": array of 5 vivid verbs or adjectives (single words) fitting the next scene`;
 
     const res = await fetch(
-      `https://googleapis.com{apiKey}`,
+      'https://googleapis.com',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: 'application/json' },
@@ -47,14 +50,21 @@ Return valid JSON only with these exact keys:
     );
 
     const data = await res.json();
+    if (!res.ok) {
+      return new Response(JSON.stringify({ error: 'Gemini API failed', details: data }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
 
     return new Response(cleanedJson, {
       headers: { 'Content-Type': 'application/json' },
     });
-  } catch {
-    return new Response(JSON.stringify({ error: 'Story AI request failed' }), {
+  } catch (err: any) {
+    return new Response(JSON.stringify({ error: 'Story AI request failed', message: err?.message }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
     });
